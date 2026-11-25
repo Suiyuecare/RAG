@@ -1,0 +1,8 @@
+# Python 3.12；版本是 2026-11-25 實際跑通建索引與問答時裝的
+raganything==1.4.5
+lightrag-hku==1.4.16
+sentence-transformers==5.7.0
+anthropic==2.3.0
+docling==2.145.0
+python-dotenv==1.2.4
+numpy==2.5.4
