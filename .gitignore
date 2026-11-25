@@ -4,3 +4,4 @@ rag_storage/
 output/
 __pycache__/
 *.log
+supabase/

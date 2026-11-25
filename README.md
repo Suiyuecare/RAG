@@ -43,15 +43,36 @@
 
 `--mode`：`mix`（預設，圖譜 + 向量）、`hybrid`、`local`、`global`、`naive`（只用向量）。
 
-## 放進 ERP 島嶼的圖書館（給員工問）
+## 新增或修改知識（ERP 圖書館、Supabase、GitHub 一次更新）
 
-`knowledge/*.md` 也是島嶼圖書館的書（全員可看，館員用 Claude Sonnet 回答並附出處）。改了或新增知識檔後：
+1. 在 `knowledge/` 新增或修改 Markdown：第一行 `# 標題`，之後每一節 `## 問題？` 接答案。不能有手機號碼、身分證字號、個案資料。
+2. 執行：
+
+   ```bash
+   ./publish.sh
+   ```
+
+   它會依序：更新 ERP 島嶼圖書館（全員可看，館員用 Claude 回答並附出處）→ 把原檔上傳到 Supabase Storage 的 `island-library`（圖書館每份文件可「下載原檔」，看得到那份文件的人才下載得到）→ 有變更就推到 GitHub → 本機索引只重建有變更的檔案。資料夾裡刪掉的檔案，圖書館會自動下架。
+
+第一次在一台新電腦用：`supabase login`，再在這個資料夾執行 `supabase link --project-ref udtlppnrugmtzhigdsxo`。ERP 各模組的技術文件不放進圖書館，只在這裡的本機索引。
+
+## 索引與原始文件備份（Supabase）
 
 ```bash
-python3 load_library.py        # 產生 output/library_load.sql
+./backup.sh
 ```
 
-再由有資料庫權限的人執行那份 SQL（Supabase SQL 編輯器，或 `supabase db query --linked -f output/library_load.sql`）。同一個檔名會更新原本那份，資料夾裡刪掉的檔案會下架。檔案裡不能有手機號碼（腳本會擋）。ERP 各模組的技術文件不放進圖書館，只在這裡的本機索引。
+把本機索引（`rag_storage/`，壓縮後約 400 MB，切成 45 MB 一份）和建索引用的原始文件（`sources.zip`）備份到 Supabase Storage 的 `island-rag-archive/latest/`。這個儲存桶是私有的、沒有開給員工，管理者在 Supabase 後台的 Storage → `island-rag-archive` 下載。大量重建索引後再跑一次即可。
+
+### 從 Supabase 還原索引
+
+```bash
+mkdir -p /tmp/rag-restore && cd /tmp/rag-restore
+for f in PARTS SHA256SUMS; do supabase --experimental storage cp ss:///island-rag-archive/latest/$f . --linked; done
+for p in $(cat PARTS); do supabase --experimental storage cp ss:///island-rag-archive/latest/$p . --linked; done
+cat $(cat PARTS) > rag_storage.tgz && shasum -a 256 -c SHA256SUMS --ignore-missing
+tar -xzf rag_storage.tgz -C "<RAG 資料夾>"
+```
 
 ## 更新
 
@@ -64,7 +85,9 @@ python3 load_library.py        # 產生 output/library_load.sql
 | `claude_rag.py` | Claude 與 bge-m3 的接線、用量統計，`build_rag()` |
 | `ingest.py` | 收集文件並建立索引 |
 | `query.py` | 問答 |
-| `load_library.py` | 把 `knowledge/` 轉成島嶼圖書館的匯入 SQL |
+| `publish.sh` | 新增或修改知識後執行：圖書館、Supabase 原檔、GitHub、本機索引一次更新 |
+| `backup.sh` | 把索引與原始文件備份到 Supabase `island-rag-archive` |
+| `load_library.py` | 把 `knowledge/` 轉成島嶼圖書館的匯入 SQL（`publish.sh` 會呼叫） |
 | `knowledge/` | 公司知識問答（訪談確認、雲端硬碟與系統資料整理），一節一問 |
 | `計畫書/` | 政府標案計畫書（服務建議書）的撰寫說明與範本，見 [`計畫書/README.md`](計畫書/README.md) |
 | `requirements.txt` | Python 套件 |

@@ -3,7 +3,9 @@
     python3 load_library.py            # writes output/library_load.sql, prints a summary
     python3 load_library.py --check    # only runs the self-check
 
-Each file becomes one published, all-staff document (storage_path "knowledge/<file>"); each "## " section becomes a chunk.
+Each file becomes one published, all-staff document; each "## " section becomes a chunk.
+storage_path is "knowledge/<md5(file name)[:16]>.md": Supabase Storage rejects non-ASCII object keys, so the Chinese file name
+is hashed (same as Postgres left(md5(name), 16)); publish.sh uploads the file to that key in the island-library bucket.
 Re-running is safe: documents upsert by storage_path, their chunks are replaced, and files removed from the folder are archived.
 The SQL is applied by someone with database access (e.g. the Supabase SQL editor); this script holds no keys.
 """
@@ -40,6 +42,10 @@ def sections(text: str) -> tuple[str, list[tuple[str | None, str]]]:
     return title, out
 
 
+def storage_key(name: str) -> str:
+    return f"knowledge/{hashlib.md5(name.encode()).hexdigest()[:16]}.md"
+
+
 def q(s: str | None) -> str:
     return "null" if s is None else "'" + s.replace("'", "''") + "'"
 
@@ -51,7 +57,7 @@ def file_sql(path: Path) -> tuple[str, int]:
     title, secs = sections(text)
     if not title or not secs:
         raise SystemExit(f"{path.name}: needs a '# ' title and at least one section")
-    sp, sha = f"knowledge/{path.name}", hashlib.sha256(text.encode()).hexdigest()
+    sp, sha = storage_key(path.name), hashlib.sha256(text.encode()).hexdigest()
     doc = f"(select id from island.library_documents where storage_path = {q(sp)})"
     rows = ",\n  ".join(f"({i}, {q(h)}, {q(c)})" for i, (h, c) in enumerate(secs))
     return (
@@ -74,7 +80,7 @@ def build(files: list[Path]) -> tuple[str, int]:
         sql, n = file_sql(f)
         parts.append(sql)
         chunks += n
-    keep = ", ".join(q(f"knowledge/{f.name}") for f in files)
+    keep = ", ".join(q(storage_key(f.name)) for f in files)
     parts.append(f"update island.library_documents set status = 'archived'\n"
                  f" where storage_path like 'knowledge/%' and storage_path not in ({keep}) and status <> 'archived';")
     parts.append("commit;")
@@ -86,6 +92,7 @@ def self_check() -> None:
     assert title == "標題" and [h for h, _ in secs] == [None, "問題一？", "問題二？"], secs
     assert q("O'Neil") == "'O''Neil'" and q(None) == "null"
     assert MOBILE.search("手機 0912-345-678") and not MOBILE.search("02-6604-5432")
+    assert storage_key("00-公司登記基本資料.md").isascii() and len(storage_key("a.md")) == len("knowledge/") + 16 + 3
 
 
 if __name__ == "__main__":
