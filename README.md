@@ -47,6 +47,8 @@
 
 知識檔在 `knowledge/`：第一行 `# 標題`，之後每一節 `## 問題？` 接答案。不能有手機號碼、身分證字號、個案資料。
 
+要讓同仁下載正式文件（例如核備的工作規則 PDF），把檔案放進 `knowledge/原檔/`，在知識檔標題下加一行 `原檔：原檔/<檔名>.pdf`（也收 docx、xlsx、pptx）。圖書館的段落仍來自知識檔的文字，「下載原檔」給的是那份正式文件。
+
 **在 GitHub 網頁改（協作同仁用這個）**：打開 `knowledge/` 裡的檔案按鉛筆改，或 **Add file → Create new file** 新增，按 **Commit changes** 存到 `main`。GitHub Action「發布知識到 ERP 圖書館」會自動把全部知識檔送到 ERP 島嶼的圖書館，原檔也存到 Supabase（圖書館可「下載原檔」），約 1 分鐘生效；在 repo 的 **Actions** 分頁看得到結果。資料夾裡刪掉的檔案，圖書館會自動下架。
 
 **在這台 Mac 改**：改完執行 `./publish.sh`，會更新圖書館與 Supabase 原檔、推到 GitHub，並重建本機索引（只重建有變更的檔）。
