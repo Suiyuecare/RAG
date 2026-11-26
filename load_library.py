@@ -1,26 +1,32 @@
-"""Turn RAG/knowledge/*.md into SQL that loads them into the island library (island.library_documents / library_chunks).
+"""Publish RAG/knowledge/*.md to the ERP island library.
 
-    python3 load_library.py            # writes output/library_load.sql, prints a summary
-    python3 load_library.py --check    # only runs the self-check
+    python3 load_library.py --send     # sign and send every knowledge file to the library-publish Edge Function
+    python3 load_library.py            # dry run: check the files and show what would be sent
+    python3 load_library.py --check    # self-check only
 
-Each file becomes one published, all-staff document; each "## " section becomes a chunk.
-storage_path is "knowledge/<md5(file name)[:16]>.md": Supabase Storage rejects non-ASCII object keys, so the Chinese file name
-is hashed (same as Postgres left(md5(name), 16)); publish.sh uploads the file to that key in the island-library bucket.
-Re-running is safe: documents upsert by storage_path, their chunks are replaced, and files removed from the folder are archived.
-The SQL is applied by someone with database access (e.g. the Supabase SQL editor); this script holds no keys.
+Each file becomes one published, all-staff library document; each "## " section becomes a chunk; the original Markdown
+goes to Supabase Storage (island-library) for "下載原檔". Files removed from knowledge/ are archived.
+Auth is the ERP's module HMAC (Platform supabase/functions/_shared/hmac.ts) with LIBRARY_PUBLISH_SECRET, read from the
+environment or RAG/.env; the GitHub Action gets it from the repo secret. That key can only publish library knowledge.
+storage_path is "knowledge/<md5(file name)[:16]>.md" because Supabase Storage rejects non-ASCII object keys.
 """
 
 from __future__ import annotations  # macOS system python3 is 3.9
 
 import argparse
 import hashlib
+import hmac
+import json
+import os
 import re
+import time
+import urllib.request
+import uuid
 from pathlib import Path
 
 RAG_DIR = Path(__file__).resolve().parent
 KNOWLEDGE = RAG_DIR / "knowledge"
-OUT = RAG_DIR / "output" / "library_load.sql"
-OWNER_UNIT = "7b2207c5-808d-46c5-8ddb-c086b6088930"  # 歲悅長照集團 (core.org_units root)
+ENDPOINT = "https://udtlppnrugmtzhigdsxo.supabase.co/functions/v1/library-publish"
 MOBILE = re.compile(r"(?<!\d)09\d{2}[-\s]?\d{3}[-\s]?\d{3}(?!\d)")  # personal mobiles must not go in; unit phones may
 
 
@@ -46,63 +52,62 @@ def storage_key(name: str) -> str:
     return f"knowledge/{hashlib.md5(name.encode()).hexdigest()[:16]}.md"
 
 
-def q(s: str | None) -> str:
-    return "null" if s is None else "'" + s.replace("'", "''") + "'"
-
-
-def file_sql(path: Path) -> tuple[str, int]:
+def doc(path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
     if MOBILE.search(text):
-        raise SystemExit(f"{path.name}: has a mobile number; remove it before loading")
+        raise SystemExit(f"{path.name}: has a mobile number; remove it before publishing")
     title, secs = sections(text)
     if not title or not secs:
         raise SystemExit(f"{path.name}: needs a '# ' title and at least one section")
-    sp, sha = storage_key(path.name), hashlib.sha256(text.encode()).hexdigest()
-    doc = f"(select id from island.library_documents where storage_path = {q(sp)})"
-    rows = ",\n  ".join(f"({i}, {q(h)}, {q(c)})" for i, (h, c) in enumerate(secs))
-    return (
-        f"-- {path.name}\n"
-        "insert into island.library_documents (title, storage_path, sha256, status, visibility, owner_org_unit_id, category, published_at)\n"
-        f"values ({q(title)}, {q(sp)}, {q(sha)}, 'published', 'all_staff', {q(OWNER_UNIT)}, 'guide', now())\n"
-        "on conflict (storage_path) do update set title = excluded.title, sha256 = excluded.sha256, status = 'published',\n"
-        "  published_at = case when island.library_documents.sha256 is distinct from excluded.sha256 then now()\n"
-        "                      else island.library_documents.published_at end;\n"
-        f"delete from island.library_chunks where document_id = {doc};\n"
-        "insert into island.library_chunks (document_id, ordinal, heading, content)\n"
-        f"select {doc}, v.o, v.h, v.c from (values\n  {rows}\n) v(o, h, c);\n",
-        len(secs),
-    )
+    return {"storage_path": storage_key(path.name), "title": title, "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "markdown": text, "sections": [{"heading": h, "content": c} for h, c in secs]}
 
 
-def build(files: list[Path]) -> tuple[str, int]:
-    parts, chunks = ["begin;"], 0
-    for f in files:
-        sql, n = file_sql(f)
-        parts.append(sql)
-        chunks += n
-    keep = ", ".join(q(storage_key(f.name)) for f in files)
-    parts.append(f"update island.library_documents set status = 'archived'\n"
-                 f" where storage_path like 'knowledge/%' and storage_path not in ({keep}) and status <> 'archived';")
-    parts.append("commit;")
-    return "\n".join(parts) + "\n", chunks
+def secret() -> str:
+    if os.environ.get("LIBRARY_PUBLISH_SECRET"):
+        return os.environ["LIBRARY_PUBLISH_SECRET"]
+    env = RAG_DIR / ".env"
+    for line in env.read_text(encoding="utf-8").splitlines() if env.exists() else []:
+        if line.startswith("LIBRARY_PUBLISH_SECRET="):
+            return line.split("=", 1)[1].strip()
+    raise SystemExit("LIBRARY_PUBLISH_SECRET is not set (RAG/.env or the GitHub repo secret)")
+
+
+def signed_headers(key: str, body: bytes, now: float | None = None) -> dict:
+    ts, nonce = str(int(now if now is not None else time.time())), str(uuid.uuid4())
+    sig = hmac.new(key.encode(), f"{ts}.{nonce}.".encode() + body, hashlib.sha256).hexdigest()
+    return {"X-Core-Module": "library", "X-Core-Timestamp": ts, "X-Core-Nonce": nonce, "X-Core-Signature": sig,
+            "Content-Type": "application/json"}
+
+
+def send(docs: list[dict]) -> dict:
+    body = json.dumps({"docs": docs}, ensure_ascii=False).encode()
+    req = urllib.request.Request(ENDPOINT, data=body, headers=signed_headers(secret(), body), method="POST")
+    with urllib.request.urlopen(req, timeout=180) as res:
+        return json.load(res)
 
 
 def self_check() -> None:
     title, secs = sections("# 標題\n\n來源：測試。\n\n## 問題一？\n\n答案 O'Neil。\n\n## 問題二？\n\n- 一\n- 二\n")
     assert title == "標題" and [h for h, _ in secs] == [None, "問題一？", "問題二？"], secs
-    assert q("O'Neil") == "'O''Neil'" and q(None) == "null"
     assert MOBILE.search("手機 0912-345-678") and not MOBILE.search("02-6604-5432")
     assert storage_key("00-公司登記基本資料.md").isascii() and len(storage_key("a.md")) == len("knowledge/") + 16 + 3
+    h = signed_headers("k", b'{"docs":[]}', now=1_800_000_000)
+    expect = hmac.new(b"k", f"1800000000.{h['X-Core-Nonce']}.".encode() + b'{"docs":[]}', hashlib.sha256).hexdigest()
+    assert h["X-Core-Signature"] == expect and re.fullmatch(r"[0-9a-f]{64}", expect)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--send", action="store_true", help="publish to the ERP library")
+    ap.add_argument("--check", action="store_true", help="self-check only")
     args = ap.parse_args()
     self_check()
     if not args.check:
-        files = sorted(KNOWLEDGE.glob("*.md"))
-        sql, chunks = build(files)
-        OUT.parent.mkdir(exist_ok=True)
-        OUT.write_text(sql, encoding="utf-8")
-        print(f"{len(files)} documents, {chunks} sections -> {OUT} ({len(sql.encode()) // 1024} KB)")
+        docs = [doc(p) for p in sorted(KNOWLEDGE.glob("*.md"))]
+        n = sum(len(d["sections"]) for d in docs)
+        if args.send:
+            r = send(docs)
+            print(f"圖書館已更新：{r['documents']} 份、{r['sections']} 節，下架 {r['archived']} 份（原檔也已存到 Supabase）")
+        else:
+            print(f"{len(docs)} documents, {n} sections ready (dry run; add --send to publish)")

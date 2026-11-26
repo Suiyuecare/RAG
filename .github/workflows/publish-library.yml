@@ -1,0 +1,19 @@
+# knowledge/ 有變更推到 main，就發布到 ERP 島嶼的圖書館（含 Supabase 原檔）。
+# 金鑰是 repo secret LIBRARY_PUBLISH_SECRET，只能發布圖書館的知識檔；本機的 RAG 索引不在這裡更新（在 Mac 上跑 ./publish.sh）。
+name: 發布知識到 ERP 圖書館
+on:
+  push:
+    branches: [main]
+    paths: ["knowledge/**", "load_library.py", ".github/workflows/publish-library.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 發布
+        run: python3 load_library.py --send
+        env:
+          LIBRARY_PUBLISH_SECRET: ${{ secrets.LIBRARY_PUBLISH_SECRET }}

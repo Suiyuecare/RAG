@@ -43,18 +43,15 @@
 
 `--mode`：`mix`（預設，圖譜 + 向量）、`hybrid`、`local`、`global`、`naive`（只用向量）。
 
-## 新增或修改知識（ERP 圖書館、Supabase、GitHub 一次更新）
+## 新增或修改知識（推上 GitHub 就自動更新 ERP 圖書館）
 
-1. 在 `knowledge/` 新增或修改 Markdown：第一行 `# 標題`，之後每一節 `## 問題？` 接答案。不能有手機號碼、身分證字號、個案資料。
-2. 執行：
+知識檔在 `knowledge/`：第一行 `# 標題`，之後每一節 `## 問題？` 接答案。不能有手機號碼、身分證字號、個案資料。
 
-   ```bash
-   ./publish.sh
-   ```
+**在 GitHub 網頁改（協作同仁用這個）**：打開 `knowledge/` 裡的檔案按鉛筆改，或 **Add file → Create new file** 新增，按 **Commit changes** 存到 `main`。GitHub Action「發布知識到 ERP 圖書館」會自動把全部知識檔送到 ERP 島嶼的圖書館，原檔也存到 Supabase（圖書館可「下載原檔」），約 1 分鐘生效；在 repo 的 **Actions** 分頁看得到結果。資料夾裡刪掉的檔案，圖書館會自動下架。
 
-   它會依序：更新 ERP 島嶼圖書館（全員可看，館員用 Claude 回答並附出處）→ 把原檔上傳到 Supabase Storage 的 `island-library`（圖書館每份文件可「下載原檔」，看得到那份文件的人才下載得到）→ 有變更就推到 GitHub → 本機索引只重建有變更的檔案。資料夾裡刪掉的檔案，圖書館會自動下架。
+**在這台 Mac 改**：改完執行 `./publish.sh`，會更新圖書館與 Supabase 原檔、推到 GitHub，並重建本機索引（只重建有變更的檔）。
 
-第一次在一台新電腦用：`supabase login`，再在這個資料夾執行 `supabase link --project-ref udtlppnrugmtzhigdsxo`。ERP 各模組的技術文件不放進圖書館，只在這裡的本機索引。
+發布用的金鑰 `LIBRARY_PUBLISH_SECRET`（Mac 在 `.env`、GitHub 在 repo secret）只能發布圖書館的知識檔，不能讀寫 ERP 其他資料。GitHub Action 不會更新本機的 RAG 索引；同仁在網頁改過之後，回到 Mac 執行 `git pull && ./publish.sh` 即可。ERP 各模組的技術文件不放進圖書館，只在本機索引。
 
 ## 索引與原始文件備份（Supabase）
 
@@ -85,9 +82,10 @@ tar -xzf rag_storage.tgz -C "<RAG 資料夾>"
 | `claude_rag.py` | Claude 與 bge-m3 的接線、用量統計，`build_rag()` |
 | `ingest.py` | 收集文件並建立索引 |
 | `query.py` | 問答 |
-| `publish.sh` | 新增或修改知識後執行：圖書館、Supabase 原檔、GitHub、本機索引一次更新 |
+| `publish.sh` | 在 Mac 改知識後執行：圖書館、Supabase 原檔、GitHub、本機索引一次更新 |
+| `.github/workflows/publish-library.yml` | 推到 `main` 時自動發布知識檔到 ERP 圖書館 |
 | `backup.sh` | 把索引與原始文件備份到 Supabase `island-rag-archive` |
-| `load_library.py` | 把 `knowledge/` 轉成島嶼圖書館的匯入 SQL（`publish.sh` 會呼叫） |
+| `load_library.py` | 把 `knowledge/` 簽章送到 ERP 的 `library-publish`（`publish.sh` 與 GitHub Action 都用它） |
 | `knowledge/` | 公司知識問答（訪談確認、雲端硬碟與系統資料整理），一節一問 |
 | `計畫書/` | 政府標案計畫書（服務建議書）的撰寫說明與範本，見 [`計畫書/README.md`](計畫書/README.md) |
 | `requirements.txt` | Python 套件 |
