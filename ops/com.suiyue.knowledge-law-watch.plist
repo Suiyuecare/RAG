@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.suiyue.knowledge-law-watch</string>
+  <key>WorkingDirectory</key><string>/opt/suiyue/RAG</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/suiyue/RAG/.venv/bin/python</string>
+    <string>-B</string><string>law_watch.py</string>
+    <string>--config</string><string>/opt/suiyue/secrets/law-watch.env</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>6</integer><key>Minute</key><integer>20</integer></dict>
+  <key>StandardOutPath</key><string>/opt/suiyue/logs/law-watch.log</string>
+  <key>StandardErrorPath</key><string>/opt/suiyue/logs/law-watch-error.log</string>
+</dict>
+</plist>

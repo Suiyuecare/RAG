@@ -7,20 +7,30 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-tar -czf "$tmp/rag_storage.tgz" rag_storage
-(cd "$tmp" && split -b 45m rag_storage.tgz rag_storage.tgz.part-)
-
-# 建索引用的原始文件（ingest.py 收錄的每一個檔），路徑相對於 ERP 資料夾
-.venv/bin/python - "$tmp/sources.zip" <<'EOF'
-import sys, zipfile
+# 僅備份 ERP 證實為當前版本的已核准文件與對應索引，不帶入歷史混合庫。
+.venv/bin/python - "$tmp" "$@" <<'EOF'
+import argparse, sys, tarfile, zipfile
 from pathlib import Path
-import ingest
-root = Path.cwd().parent  # 腳本在 RAG/ 執行，ERP 資料夾是上一層
-with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
-    for p, _ in ingest.collect(None):
-        z.write(p, p.relative_to(root))
+from knowledge_sync import configure, current_index, directory
+parser = argparse.ArgumentParser()
+parser.add_argument("tmp",type=Path)
+parser.add_argument("--config",type=Path)
+args=parser.parse_args()
+if args.config:
+    configure(args.config)
+docs = current_index()
+folder = directory(docs)
+with tarfile.open(args.tmp / "rag_storage.tgz", "w:gz") as tar:
+    for name in ("ready","store","sources"):
+        tar.add(folder / name, arcname=f"rag_storage/governed/{folder.name}/{name}")
+with zipfile.ZipFile(args.tmp / "sources.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for doc in docs:
+        name=doc['id']+'.md'
+        z.write(folder/'sources'/name,name)
+if current_index()!=docs:
+    sys.exit("核准清單已更新，請重新備份。")
 EOF
-
+(cd "$tmp" && split -b 45m rag_storage.tgz rag_storage.tgz.part-)
 (cd "$tmp" && shasum -a 256 rag_storage.tgz sources.zip > SHA256SUMS && ls rag_storage.tgz.part-* > PARTS && date '+%F %T' > DATE)
 
 for f in $(cd "$tmp" && ls rag_storage.tgz.part-* sources.zip SHA256SUMS PARTS DATE); do
